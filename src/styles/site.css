@@ -41,3 +41,6 @@
 .footer-social-link{display:inline-flex;align-items:center;gap:.4rem;font-weight:700;text-decoration:underline;text-underline-offset:3px}
 .instagram-icon{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:7px;color:#fff;background:radial-gradient(circle at 24% 100%,#ffce44 4%,#f77636 28%,#d62976 54%,#962fbf 78%,#4f5bd5)}
 .footer-social p{font-size:.85rem;margin:.12rem 0 0;line-height:1.35;max-width:35ch}
+.application-filters summary,.dashboard-chart summary{font-weight:700}
+.dashboard-chart{margin-top:1.25rem}
+.application-reference{display:block;white-space:normal;overflow-wrap:anywhere;max-width:20ch;font-weight:500}
