@@ -167,4 +167,8 @@ it('lets an application admin review, approve and assign without granting super-
   await expect(admin(op,{id:volunteerId})).rejects.toThrow()
  }
  expect((await admin<{total:number}>('list',{archive:'archived'})).total).toBe(0)
+ expect((await admin<{total:number}>('list',{department:2,department_match:'primary'})).total).toBeGreaterThan(0)
+ expect((await admin<{total:number}>('list',{department:7,department_match:'primary'})).total).toBe(0)
+ expect((await admin<{total:number}>('list',{department:7,department_match:'selected'})).total).toBeGreaterThan(0)
+ expect((await admin<{total:number}>('list',{department:3,department_match:'selected'})).total).toBe(0)
 })

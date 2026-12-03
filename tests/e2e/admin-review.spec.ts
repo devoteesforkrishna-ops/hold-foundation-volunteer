@@ -18,7 +18,10 @@ for(const role of ['super_admin','application_admin'] as const)test(role+' can r
   const responses:Record<string,unknown>={
    profile:{user_id:id,role,department_id:null},
    configuration:{departments:[...departments,{id:3,name:'Finance'},{id:4,name:'Community Relations'}]},
-   metrics:{summary:{'Total registrations':1},charts:[]},
+   metrics:{summary:{'Total registrations':1},charts:[
+    {chart:'All selected departments',label:'Community Outreach',count:1,department_id:1},
+    {chart:'All selected departments',label:'Education',count:1,department_id:2},
+   ]},
    list:{total:1,rows:[row]},
    export:{total:1,rows:[{...row,departments:[...departments,{id:4,name:'Community Relations',preference:'Assigned only'}]}]},
    detail:{volunteer:row,departments,availability:{hours:'1–3'},skills:{selected:[]},agreements:null,notes:[],
@@ -38,6 +41,13 @@ for(const role of ['super_admin','application_admin'] as const)test(role+' can r
   await expect(page.getByRole('button',{name:'Export CSV'})).toHaveCount(0)
  }
  if(role==='super_admin'){
+  const first=page.getByRole('button',{name:'Community Outreach 1'})
+  const second=page.getByRole('button',{name:'Education 1'})
+  await expect(first.locator('.dashboard-chart-swatch')).not.toHaveCSS('background-color',await second.locator('.dashboard-chart-swatch').evaluate(element=>getComputedStyle(element).backgroundColor))
+  await first.click()
+  const applicants=page.getByRole('region',{name:'Department applicants'})
+  await expect(applicants.getByText('1 applicant',{exact:true})).toBeVisible()
+  await expect(applicants.getByRole('link',{name:'Synthetic Volunteer'})).toBeVisible()
   const download=page.waitForEvent('download')
   await page.getByRole('button',{name:'Export CSV'}).click()
   const path=await (await download).path()

@@ -7,7 +7,7 @@ type Placement={id:number;department_id:number;name:string;preference:string;ass
 type Row={id:string;reference:string;first_name:string;last_name:string;email:string;phone:string;status:string;created_at:string;leadership:boolean;hours:string;mode:string;board_role?:string;departments:Placement[]}
 type Results={rows:Row[];total:number}
 type Config={departments:Department[];questions:(Question&{active:boolean})[];settings:Settings;admins:Profile[]}
-type ChartPoint={chart:string;label:string;count:number}
+type ChartPoint={chart:string;label:string;count:number;department_id?:number|null}
 type Details={volunteer:Record<string,unknown>;departments:Placement[];answers:{department_id:number;question_id:number;question_label:string;question_version:number;answer_value:{value:unknown;other?:string}}[];availability:Record<string,unknown>;skills:Record<string,unknown>;agreements:Record<string,unknown>|null;notes:{id:number;author_id:string;body:string;created_at:string}[]}
 const api=<T,>(op:string,args:Record<string,unknown>={})=>rpc<T>('admin_api',{op,args})
 const failure='The request could not be completed. Check your access and try again.'
@@ -32,12 +32,57 @@ function Login({onLogin}:{onLogin:(p:Profile)=>void}){
  return <section className="section wrap form-wrap"><h1>Admin Login</h1><form className="card form-panel" onSubmit={login}><Field name="Email address"><input type="email" name="email" required autoComplete="username"/></Field><Field name="Password"><input type="password" name="password" required autoComplete="current-password"/></Field>{error&&<p className="error" role="alert">{error}</p>}<button className="button" disabled={busy}>{busy?'Signing in…':'Sign in'}</button></form></section>
 }
 const baseFilters={search:'',department:'',status:'',from:'',to:'',leadership:'',skill:'',hours:'',mode:'',archive:'',board_role:''}
+const departmentColors=['#176d64','#275897','#974016','#773985','#406527','#a1304f','#4f52a0','#8b6018','#006477','#6a4b3d']
+const chartOptions=['All selected departments','Primary department','Registration trends','Application status','Monthly availability','Skills']
+function DashboardCharts({charts,departments}:{charts:ChartPoint[];departments:Department[]}){
+ const [chart,setChart]=useState(chartOptions[0])
+ const [selected,setSelected]=useState<ChartPoint>(),[page,setPage]=useState(0)
+ const [results,setResults]=useState<Results>(),[error,setError]=useState(false)
+ const applicants=useRef<HTMLElement>(null)
+ const isDepartmentChart=chart==='All selected departments'||chart==='Primary department'
+ const reported=charts.filter(point=>point.chart===chart)
+ const points=isDepartmentChart?[...reported,...departments.filter(department=>department.active&&!reported.some(point=>point.department_id===department.id)).map(department=>({chart,label:department.name,count:0,department_id:department.id}))].sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label)):reported
+ const max=Math.max(1,...points.map(point=>point.count))
+ useEffect(()=>{
+  if(!selected?.department_id)return
+  let current=true
+  api<Results>('list',{department:selected.department_id,department_match:chart==='Primary department'?'primary':'selected',offset:page*20,sort:'name'})
+   .then(value=>{if(current)setResults(value)})
+   .catch(()=>{if(current)setError(true)})
+  return()=>{current=false}
+ },[selected,chart,page])
+ function moveToPage(next:number){setResults(undefined);setError(false);setPage(next)}
+ function choose(point:ChartPoint){
+  if(selected?.department_id===point.department_id&&page===0&&results)return
+  setResults(undefined);setError(false);setPage(0);setSelected({...point})
+  if(window.matchMedia('(max-width:760px)').matches)applicants.current?.scrollIntoView({block:'start'})
+ }
+ return <section id="dashboard-charts" className="card dashboard-chart" aria-labelledby="dashboard-charts-title">
+  <h2 id="dashboard-charts-title">Dashboard charts</h2>
+  <Field name="Dashboard chart"><select value={chart} onChange={e=>{setSelected(undefined);moveToPage(0);setChart(e.target.value)}}>{opt(chartOptions)}</select></Field>
+  <div className={isDepartmentChart?'department-chart-layout':undefined}>
+   <div className="dashboard-chart-series">
+    {points.length?points.map(point=>{
+     const {label,count,department_id}=point
+     const color=department_id?departmentColors[(department_id-1)%departmentColors.length]:'var(--teal)'
+     const bar=<><span className="dashboard-chart-label"><span className="dashboard-chart-swatch" style={{backgroundColor:color}} aria-hidden="true"/>{label}</span><span className="dashboard-bar-track" aria-hidden="true"><span style={{width:(count/max*100)+'%',backgroundColor:color}}/></span><strong>{count}</strong></>
+     return department_id?<button type="button" className="dashboard-bar-row" key={department_id} aria-pressed={selected?.department_id===department_id} onClick={()=>choose(point)}>{bar}</button>:<div className="dashboard-bar-row" key={label}>{bar}</div>
+    }):<p>No data yet.</p>}
+   </div>
+   {isDepartmentChart&&<section ref={applicants} className="chart-applicants" aria-label="Department applicants">
+    {selected?<><h3>{selected.label}</h3><p role="status">{results?results.total:selected.count} {(results?.total??selected.count)===1?'applicant':'applicants'}</p>
+     {error?<p role="alert">{failure}</p>:!results?<p>Loading applicants…</p>:results.rows.length?<ul>{results.rows.map(row=><li key={row.id}><Link className="text-link" to={'/admin/volunteers/'+row.id}>{row.first_name} {row.last_name}</Link></li>)}</ul>:<p>No applicants selected this department.</p>}
+     {(page>0||(results?.total??0)>20)&&<div className="buttons"><button type="button" className="button outline" disabled={!page} onClick={()=>moveToPage(page-1)}>Previous applicants</button><button type="button" className="button outline" disabled={!results||(page+1)*20>=results.total} onClick={()=>moveToPage(page+1)}>Next applicants</button></div>}
+    </>:<p>Select a department to see its applicants.</p>}
+   </section>}
+  </div>
+ </section>
+}
 function Dashboard({superAdmin,canReview,canExport,departments}:{superAdmin:boolean;canReview:boolean;canExport:boolean;departments:Department[]}){
  const [filters,setFilters]=useState(baseFilters),[applied,setApplied]=useState(baseFilters),[sort,setSort]=useState('newest'),[page,setPage]=useState(0)
- const [results,setResults]=useState<Results>(),[metrics,setMetrics]=useState<{summary:Record<string,number>;charts:ChartPoint[]}>(),[error,setError]=useState(''),[chart,setChart]=useState('Primary department'),[exporting,setExporting]=useState(false)
+ const [results,setResults]=useState<Results>(),[metrics,setMetrics]=useState<{summary:Record<string,number>;charts:ChartPoint[]}>(),[error,setError]=useState(''),[exporting,setExporting]=useState(false)
  useEffect(()=>{let current=true;setResults(undefined);setError('');api<Results>('list',{...applied,sort,offset:page*20}).then(x=>{if(current)setResults(x)}).catch(()=>{if(current)setError(failure)});return()=>{current=false}},[applied,sort,page])
  useEffect(()=>{let current=true;api<typeof metrics>('metrics').then(x=>{if(current)setMetrics(x)}).catch(()=>{if(current)setError(failure)});return()=>{current=false}},[])
- const points=metrics?.charts.filter(p=>p.chart===chart)??[]
  async function download(){
   setExporting(true);setError('')
   try{
@@ -64,7 +109,7 @@ function Dashboard({superAdmin,canReview,canExport,departments}:{superAdmin:bool
  const names:Record<keyof typeof filters,string>={search:'Search applications',department:'Department',status:'Application status',from:'From date',to:'Through date',leadership:'Leadership interest',skill:'Skill',hours:'Hours per month',mode:'Volunteering preference',archive:'Record view',board_role:'Board Officers'}
  const controls:Partial<Record<keyof typeof filters,ReactNode>>={department:departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>),status:opt(statuses),leadership:<><option value="true">Yes</option><option value="false">No</option></>,skill:opt(skills),hours:opt(hours),mode:opt(modes),archive:<option value="archived">Archived</option>,board_role:<><option value="any">Any board officer application</option>{opt([...boardRoles])}</>}
  return <><h1>Volunteer dashboard</h1>{metrics&&<><div className="metrics">{Object.entries(metrics.summary).map(([name,count])=><div className="card" key={name}><strong>{count}</strong>{name}</div>)}</div></>}
- <h2>Applications</h2><details className="card application-filters"><summary>Search and filter applications</summary><form onSubmit={e=>{e.preventDefault();setPage(0);setApplied({...filters})}}><div className="fields">{(Object.keys(filters) as (keyof typeof filters)[]).filter(k=>k==='archive'?superAdmin:k==='board_role'?canReview:true).map(k=><Field key={k} name={names[k]}>{controls[k]?<select value={filters[k]} onChange={e=>setFilters({...filters,[k]:e.target.value})}><option value="">{k==='archive'?'Current':'Any'}</option>{controls[k]}</select>:<input value={filters[k]} type={k==='from'||k==='to'?'date':'search'} onChange={e=>setFilters({...filters,[k]:e.target.value})}/>}</Field>)}</div><button className="button">Apply filters</button></form></details>
+ <div className="applications-heading"><h2>Applications</h2>{metrics&&<a className="text-link" href="#dashboard-charts">View dashboard charts</a>}</div><details className="card application-filters"><summary>Search and filter applications</summary><form onSubmit={e=>{e.preventDefault();setPage(0);setApplied({...filters})}}><div className="fields">{(Object.keys(filters) as (keyof typeof filters)[]).filter(k=>k==='archive'?superAdmin:k==='board_role'?canReview:true).map(k=><Field key={k} name={names[k]}>{controls[k]?<select value={filters[k]} onChange={e=>setFilters({...filters,[k]:e.target.value})}><option value="">{k==='archive'?'Current':'Any'}</option>{controls[k]}</select>:<input value={filters[k]} type={k==='from'||k==='to'?'date':'search'} onChange={e=>setFilters({...filters,[k]:e.target.value})}/>}</Field>)}</div><button className="button">Apply filters</button></form></details>
  <div className="buttons"><Field name="Sort by"><select value={sort} onChange={e=>{setPage(0);setSort(e.target.value)}}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Last name</option><option value="status">Status</option></select></Field>{canExport&&<button className="button outline" onClick={download} disabled={exporting||(superAdmin&&!departments.length)}>{exporting?'Exporting…':'Export CSV'}</button>}</div>
  {error&&<p role="alert" className="error">{error}</p>}
  <div className="table-wrap"><table><thead><tr>{['Application','Status','Actions','Primary department','Other departments','Registered','Email','Phone','Hours','Preference','Leadership',...(canReview?['Board officer role']:[])].map(x=><th key={x} scope="col">{x}</th>)}</tr></thead><tbody>
@@ -75,7 +120,7 @@ function Dashboard({superAdmin,canReview,canExport,departments}:{superAdmin:bool
  })}
  {results?.rows.length===0&&<tr><td colSpan={canReview?12:11}>No applications match these filters.</td></tr>}
  </tbody></table></div>
- <div className="step-actions"><button className="button outline" disabled={!page} onClick={()=>setPage(page-1)}>Previous page</button><span role="status">{results?results.total+' applications':error?'':'Loading applications…'} · Page {page+1}</span><button className="button outline" disabled={!results||(page+1)*20>=results.total} onClick={()=>setPage(page+1)}>Next page</button></div>{metrics&&<details className="card dashboard-chart"><summary>Dashboard charts</summary><Field name="Dashboard chart"><select value={chart} onChange={e=>setChart(e.target.value)}>{opt(['Primary department','All selected departments','Registration trends','Application status','Monthly availability','Skills'])}</select></Field>{points.length?points.map(({label,count})=><div className="chart-row" key={label}><span>{label}</span><meter aria-label={label} min={0} max={Math.max(...points.map(p=>p.count),1)} value={count}/><strong>{count}</strong></div>):<p>No data yet.</p>}</details>}</>
+ <div className="step-actions"><button className="button outline" disabled={!page} onClick={()=>setPage(page-1)}>Previous page</button><span role="status">{results?results.total+' applications':error?'':'Loading applications…'} · Page {page+1}</span><button className="button outline" disabled={!results||(page+1)*20>=results.total} onClick={()=>setPage(page+1)}>Next page</button></div>{metrics&&<DashboardCharts charts={metrics.charts} departments={departments}/>}</>
 }
 function Data({data}:{data:Record<string,unknown>}){return <dl className="review">{Object.entries(data).map(([name,value])=><div key={name}><dt>{label(name)}</dt><dd>{format(value)||'—'}</dd></div>)}</dl>}
 function ActionForm({children,op,extra,done,caption='Save'}:{children?:ReactNode;op:string;extra?:Record<string,unknown>;done:()=>void;caption?:string}){
