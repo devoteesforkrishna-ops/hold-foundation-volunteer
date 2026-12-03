@@ -1,5 +1,41 @@
 import { expect,test } from '@playwright/test'
 import { RegistrationPage } from './registration.page'
+test('volunteer slideshow advances every five seconds, loops, and can pause',async({page})=>{
+ await page.clock.install()
+ await page.goto('/opportunities')
+ const gallery=page.getByRole('region',{name:'Volunteer events slideshow'})
+ await expect(gallery.getByText('1 / 5')).toBeVisible()
+ await page.clock.runFor(4800)
+ await expect(gallery.getByText('1 / 5')).toBeVisible()
+ await page.clock.runFor(400)
+ await expect(gallery.getByText('2 / 5')).toBeVisible()
+ for(const position of [3,4,5,1]){
+  await page.clock.runFor(5100)
+  await expect(gallery.getByText(position+' / 5')).toBeVisible()
+ }
+ await gallery.getByRole('button',{name:'Pause slideshow'}).click()
+ await page.clock.runFor(5000)
+ await expect(gallery.getByText('1 / 5')).toBeVisible()
+ await gallery.getByRole('button',{name:'Previous photo'}).click()
+ await expect(gallery.getByText('5 / 5')).toBeVisible()
+})
+test('slideshow starts paused with reduced motion and responds to a horizontal swipe',async({page})=>{
+ await page.emulateMedia({reducedMotion:'reduce'})
+ await page.clock.install()
+ await page.goto('/opportunities')
+ const gallery=page.getByRole('region',{name:'Volunteer events slideshow'})
+ await expect(gallery.getByRole('button',{name:'Play slideshow'})).toBeVisible()
+ await page.clock.runFor(6000)
+ await expect(gallery.getByText('1 / 5')).toBeVisible()
+ await gallery.getByRole('img').evaluate(image=>{
+  const start=new Touch({identifier:1,target:image,clientX:260,clientY:50})
+  const end=new Touch({identifier:1,target:image,clientX:100,clientY:52})
+  image.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[start]}))
+  image.dispatchEvent(new TouchEvent('touchend',{bubbles:true,changedTouches:[end]}))
+ })
+ await expect(gallery.getByText('2 / 5')).toBeVisible()
+ await expect(gallery.getByRole('img',{name:'Volunteers prepare food donations and school supplies'})).toBeVisible()
+})
 test('homepage fits on desktop and links to the full department directory',async({page})=>{
  await page.setViewportSize({width:1280,height:720})
  await page.goto('/')

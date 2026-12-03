@@ -7,6 +7,7 @@ import catalog from './config/catalog.json'
 import questions from './config/questions.json'
 import Registration from './features/volunteer-registration/Registration'
 import Admin from './features/admin/Admin'
+import VolunteerSlideshow from './components/VolunteerSlideshow'
 import { boardRoles } from '../supabase/functions/_shared/model'
 import './styles/site.css'
 
@@ -21,6 +22,7 @@ const benefits = [
 function Brand() {return <Link to="/" className="brand"><img className="brand-logo" src="/hold-foundation-logo.png" alt="" width={56} height={56}/><span>HOLD Foundation<small>Love · Devotion · Service</small></span></Link>}
 function Opportunities({data,full=false}:{data:Catalog;full?:boolean}) {
  return <section className="section wrap" id="opportunities"><div className="section-head"><div><span className="eyebrow">VOLUNTEER OPPORTUNITIES</span><h2>Find your place to serve</h2><p>Explore our departments and choose the work that speaks to you.</p></div>{!full&&<Link className="text-link" to="/opportunities">Explore opportunities <ArrowUpRight size={16}/></Link>}</div>
+ <VolunteerSlideshow/>
  <div className="department-grid">{data.departments.map(d=>{const Icon=icons[d.id-1]??Users;return <article className="card department" key={d.id}><span className="tile"><Icon size={23}/></span><h3>{d.name}</h3><p>{d.description}</p><details open={full||undefined}><summary>Activities and department leads</summary><p>{d.lead}</p><ul>{d.activities.map(a=><li key={a}>{a}</li>)}</ul></details><Link to={'/register?department='+d.id} className="text-link">Join This Team <ArrowUpRight size={15}/></Link></article>})}</div></section>
 }
 function About({data}:{data:Catalog}) {return <section className="section wrap"><span className="eyebrow">ABOUT US</span><h2>Grounded in our values</h2><p className="readable">{data.settings?.about || 'HOLD Foundation brings people together to serve their communities. Our volunteer teams offer ways to share skills, learn from one another and contribute to work that matters.'}</p>{data.settings?.registration_number&&<p>Registration number {data.settings.registration_number}</p>}{data.settings?.achievements&&<div className="readable"><h3>Achievements</h3><p>{data.settings.achievements}</p></div>}{data.settings?.impact&&<div className="readable"><h3>Our impact</h3><p>{data.settings.impact}</p></div>}<div className="department-grid">{values.map(([Icon,title,copy])=><article className="card" key={title}><span className="tile"><Icon size={22}/></span><h3>{title}</h3><p>{copy}</p></article>)}</div></section>}
