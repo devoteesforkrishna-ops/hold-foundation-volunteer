@@ -1,0 +1,45 @@
+import { expect,test } from '@playwright/test'
+
+test('admin review shows answers for one department at a time',async({page})=>{
+ test.skip(!process.env.VITE_SUPABASE_URL,'Run with the frontend Supabase URL to exercise the intercepted admin UI.')
+ const id='00000000-0000-4000-8000-000000000001'
+ const headers={'access-control-allow-origin':'*','access-control-allow-headers':'*'}
+ await page.route('**/auth/v1/token?**',route=>route.fulfill({
+  headers,json:{access_token:'fixture-token',refresh_token:'fixture-refresh',token_type:'bearer',expires_in:3600,user:{id,email:'admin@example.test'}},
+ }))
+ await page.route('**/rest/v1/rpc/admin_api',async route=>{
+  const {op}=route.request().postDataJSON()??{}
+  const departments=[
+   {id:1,department_id:1,name:'Community Outreach',preference:'Primary',assignment:'Interested'},
+   {id:2,department_id:2,name:'Education',preference:'Secondary',assignment:'Interested'},
+  ]
+  const row={id,reference:'HOLD-FIXTURE',first_name:'Synthetic',last_name:'Volunteer',status:'New',departments,created_at:'2026-12-01'}
+  const responses:Record<string,unknown>={
+   profile:{user_id:id,role:'super_admin',department_id:null},
+   configuration:{departments:[]},
+   metrics:{summary:{'Total registrations':1},charts:[]},
+   list:{total:1,rows:[row]},
+   detail:{volunteer:row,departments,availability:{hours:'1–3'},skills:{selected:[]},agreements:null,notes:[],
+    answers:[
+     {department_id:1,question_id:1,question_label:'Outreach experience?',question_version:1,answer_value:{value:'Food drive'}},
+     {department_id:2,question_id:2,question_label:'Teaching experience?',question_version:1,answer_value:{value:'Tutoring'}},
+    ]},
+  }
+  await route.fulfill({headers,json:responses[op]??{}})
+ })
+ await page.goto('/admin/login')
+ await page.getByLabel('Email address').fill('admin@example.test')
+ await page.getByLabel('Password').fill('synthetic-password')
+ await page.getByRole('button',{name:'Sign in'}).click()
+ await page.getByRole('link',{name:/Open application/}).click()
+ await expect(page.getByRole('heading',{name:'Application details'})).toBeVisible()
+ await expect(page.getByRole('button',{name:'Mark as under review'})).toBeVisible()
+ await page.getByLabel('Jump to review page').selectOption('department-1')
+ await expect(page.getByRole('heading',{name:'Community Outreach answers',exact:true})).toBeFocused()
+ await expect(page.getByText('Food drive',{exact:true})).toBeVisible()
+ await expect(page.getByText('Tutoring',{exact:true})).toHaveCount(0)
+ await page.getByRole('button',{name:'Next page'}).click()
+ await expect(page.getByRole('heading',{name:'Education answers',exact:true})).toBeFocused()
+ await expect(page.getByText('Tutoring',{exact:true})).toBeVisible()
+ await expect(page.getByText('Food drive',{exact:true})).toHaveCount(0)
+})

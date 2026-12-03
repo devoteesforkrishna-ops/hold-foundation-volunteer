@@ -1,4 +1,4 @@
-import { useCallback,useEffect,useState,type FormEvent,type ReactNode } from 'react'
+import { useCallback,useEffect,useRef,useState,type FormEvent,type ReactNode } from 'react'
 import { Link,Navigate,Route,Routes,useNavigate,useParams } from 'react-router-dom'
 import { rpc,supabase } from '../../services/backend'
 import { assignments,boardRoles,csvCell,hours,modes,questionTypes,skills,statuses,type Department,type Question,type Settings } from '../../../supabase/functions/_shared/model'
@@ -8,7 +8,7 @@ type Row={id:string;reference:string;first_name:string;last_name:string;email:st
 type Results={rows:Row[];total:number}
 type Config={departments:Department[];questions:(Question&{active:boolean})[];settings:Settings;admins:Profile[]}
 type ChartPoint={chart:string;label:string;count:number}
-type Details={volunteer:Record<string,unknown>;departments:Placement[];answers:{question_id:number;question_label:string;question_version:number;answer_value:{value:unknown;other?:string}}[];availability:Record<string,unknown>;skills:Record<string,unknown>;agreements:Record<string,unknown>|null;notes:{id:number;author_id:string;body:string;created_at:string}[]}
+type Details={volunteer:Record<string,unknown>;departments:Placement[];answers:{department_id:number;question_id:number;question_label:string;question_version:number;answer_value:{value:unknown;other?:string}}[];availability:Record<string,unknown>;skills:Record<string,unknown>;agreements:Record<string,unknown>|null;notes:{id:number;author_id:string;body:string;created_at:string}[]}
 const api=<T,>(op:string,args:Record<string,unknown>={})=>rpc<T>('admin_api',{op,args})
 const failure='The request could not be completed. Check your access and try again.'
 const format=(x:unknown):string=>x==null?'':Array.isArray(x)?x.map(format).join(', '):typeof x==='boolean'?x?'Yes':'No':typeof x==='object'?JSON.stringify(x):String(x)
@@ -109,6 +109,8 @@ function Detail({superAdmin,departments}:{superAdmin:boolean;departments:Departm
 }
 function DetailContent({id,superAdmin,departments}:{id?:string;superAdmin:boolean;departments:Department[]}){
  const navigate=useNavigate(),[data,setData]=useState<Details>(),[error,setError]=useState('')
+ const [reviewPage,setReviewPage]=useState('profile')
+ const reviewHeading=useRef<HTMLHeadingElement>(null)
  const [photo,setPhoto]=useState<string|null>(),[photoState,setPhotoState]=useState('')
  async function loadPhoto(){
   setPhotoState('Loading photo…')
@@ -118,14 +120,71 @@ function DetailContent({id,superAdmin,departments}:{id?:string;superAdmin:boolea
  useEffect(load,[load])
  if(!data||error)return <p role={error?'alert':'status'}>{error||'Loading application…'}</p>
  const v=data.volunteer
- return <><Link className="text-link" to="/admin">Back to applications</Link><h1>{format(v.first_name)} {format(v.last_name)}</h1><p>{format(v.reference)} · <strong>{format(v.status)}</strong></p>{superAdmin&&v.status==="New"&&<ActionForm op="status" extra={{id,value:"Under Review"}} done={load} caption="Mark as under review"/>}{superAdmin&&<ActionForm op="status" extra={{id}} done={load} caption="Update status"><Field name="Application status"><select name="value" defaultValue={format(v.status)}>{opt(statuses)}</select></Field></ActionForm>}<div className="subcard"><h3>Volunteer photo</h3>{photo===undefined&&<button className="text-link" type="button" disabled={photoState==='Loading photo…'} onClick={()=>void loadPhoto()}>View volunteer photo</button>}{photoState&&<p role="status">{photoState}</p>}{photo===null&&<p>No photo was uploaded.</p>}{photo&&<img className="volunteer-photo" src={'data:image/jpeg;base64,'+photo} alt="Volunteer photo"/>}</div><div className="department-grid"><article className="card"><h2>Application</h2><Data data={Object.fromEntries(Object.entries(v).filter(([k])=>k!=='id'))}/></article><article className="card"><h2>Availability</h2><Data data={data.availability}/><h2>Skills</h2><Data data={data.skills}/></article><article className="card"><h2>Department answers</h2>{data.answers.map(a=><div className="subcard" key={a.question_id}><strong>{a.question_label}</strong><p>{format(a.answer_value.value)} {a.answer_value.other}</p><small>Question version {a.question_version}</small></div>)}{data.agreements&&<><h2>Agreements</h2><Data data={data.agreements}/></>}</article></div>
- 
- <h2>Department assignments</h2>{data.departments.map(d=><ActionForm key={d.department_id} op="assignment" extra={{id,department:d.department_id}} done={load} caption="Update assignment"><Field name={d.name+' · '+d.preference}><select name="value" defaultValue={d.assignment}>{opt(assignments)}</select></Field></ActionForm>)}
- {superAdmin&&<ActionForm op="assignment" extra={{id,value:'Assigned'}} done={load} caption="Assign department"><Field name="Department to assign"><select required name="department"><option value="">Select department</option>{departments.filter(d=>d.active&&!data.departments.some(p=>p.department_id===d.id)).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></Field></ActionForm>}
- <h2>Internal notes</h2>{data.notes.map(note=><article className="subcard" key={note.id}><p>{note.body}</p><small>{date(note.created_at)} · {note.author_id}</small></article>)}
- <ActionForm op="note" extra={{id}} done={load} caption="Add note"><Field name="Private note"><textarea name="body" maxLength={3000} required/></Field></ActionForm>
- {superAdmin&&<ActionForm op={v.archived_at?'restore':'archive'} extra={{id}} done={load} caption={v.archived_at?'Restore application':'Archive application'}><p>{v.archived_at?'Return this record to the current applications list.':'Remove this record from current applications.'}</p></ActionForm>}
- {superAdmin&&Boolean(v.archived_at)&&<ActionForm op="delete" extra={{id}} done={()=>navigate('/admin')} caption="Permanently delete application"><label className="check"><input type="checkbox" required/>I confirm permanent deletion after the retention period.</label></ActionForm>}</>
+ const assignedDepartments=[...data.departments].sort((a,b)=>{
+  const rank=(preference:string)=>preference==='Primary'?0:preference==='Secondary'?1:2
+  return rank(a.preference)-rank(b.preference)||a.name.localeCompare(b.name)
+ })
+ const answerPages=assignedDepartments.map(department=>{
+  const answers=data.answers.filter(answer=>answer.department_id===department.department_id)
+  return {
+   id:'department-'+department.department_id,
+   title:department.name+' answers',
+   content:answers.length?<div className="review-answer-list">{answers.map(answer=><div className="subcard" key={answer.question_id}><h3>{answer.question_label}</h3><p>{format(answer.answer_value.value)||'—'} {answer.answer_value.other}</p><small>Question version {answer.question_version}</small></div>)}</div>:<p>No answers were submitted for this department.</p>,
+  }
+ })
+ const pages:{id:string;title:string;content:ReactNode}[]=[
+  {id:'profile',title:'Application details',content:<>
+   <Data data={Object.fromEntries(Object.entries(v).filter(([key])=>key!=='id'))}/>
+   <div className="subcard"><h3>Volunteer photo</h3>
+    {photo===undefined&&<button className="text-link" type="button" disabled={photoState==='Loading photo…'} onClick={()=>void loadPhoto()}>View volunteer photo</button>}
+    {photoState&&<p role="status">{photoState}</p>}
+    {photo===null&&<p>No photo was uploaded.</p>}
+    {photo&&<img className="volunteer-photo" src={'data:image/jpeg;base64,'+photo} alt="Volunteer photo"/>}
+   </div>
+  </>},
+  {id:'availability',title:'Availability',content:<Data data={data.availability}/>},
+  {id:'skills',title:'Skills',content:<Data data={data.skills}/>},
+  ...answerPages,
+  ...(data.agreements?[{id:'agreements',title:'Agreements',content:<Data data={data.agreements}/>}]:[]),
+  {id:'assignments',title:'Department assignments',content:<>
+   {assignedDepartments.length===0&&<p>No departments selected or assigned.</p>}
+   {assignedDepartments.map(d=><ActionForm key={d.department_id} op="assignment" extra={{id,department:d.department_id}} done={load} caption="Update assignment"><Field name={d.name+' · '+d.preference}><select name="value" defaultValue={d.assignment}>{opt(assignments)}</select></Field></ActionForm>)}
+   {superAdmin&&<ActionForm op="assignment" extra={{id,value:'Assigned'}} done={load} caption="Assign department"><Field name="Department to assign"><select required name="department"><option value="">Select department</option>{departments.filter(d=>d.active&&!data.departments.some(p=>p.department_id===d.id)).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></Field></ActionForm>}
+  </>},
+  {id:'notes',title:'Internal notes',content:<>
+   {data.notes.map(note=><article className="subcard" key={note.id}><p>{note.body}</p><small>{date(note.created_at)} · {note.author_id}</small></article>)}
+   <ActionForm op="note" extra={{id}} done={load} caption="Add note"><Field name="Private note"><textarea name="body" maxLength={3000} required/></Field></ActionForm>
+  </>},
+  ...(superAdmin?[{id:'record',title:'Manage record',content:<>
+   <ActionForm op={v.archived_at?'restore':'archive'} extra={{id}} done={load} caption={v.archived_at?'Restore application':'Archive application'}><p>{v.archived_at?'Return this record to the current applications list.':'Remove this record from current applications.'}</p></ActionForm>
+   {Boolean(v.archived_at)&&<ActionForm op="delete" extra={{id}} done={()=>navigate('/admin')} caption="Permanently delete application"><label className="check"><input type="checkbox" required/>I confirm permanent deletion after the retention period.</label></ActionForm>}
+  </>}]:[]),
+ ]
+ const index=Math.max(0,pages.findIndex(page=>page.id===reviewPage))
+ const current=pages[index]
+ function go(pageId:string){
+  setReviewPage(pageId)
+  requestAnimationFrame(()=>reviewHeading.current?.focus())
+ }
+ return <>
+  <Link className="text-link" to="/admin">Back to applications</Link>
+  <h1>{format(v.first_name)} {format(v.last_name)}</h1>
+  <p>{format(v.reference)} · <strong>{format(v.status)}</strong></p>
+  {superAdmin&&v.status==='New'&&<ActionForm op="status" extra={{id,value:'Under Review'}} done={load} caption="Mark as under review"/>}
+  {superAdmin&&<ActionForm op="status" extra={{id}} done={load} caption="Update status"><Field name="Application status"><select name="value" key={format(v.status)} defaultValue={format(v.status)}>{opt(statuses)}</select></Field></ActionForm>}
+  <section className="card application-review" aria-labelledby="application-review-heading">
+   <div className="review-navigation">
+    <Field name="Jump to review page"><select value={current.id} onChange={e=>go(e.target.value)}>{pages.map(page=><option key={page.id} value={page.id}>{page.title}</option>)}</select></Field>
+    <span role="status">Page {index+1} of {pages.length}</span>
+   </div>
+   <h2 id="application-review-heading" ref={reviewHeading} tabIndex={-1}>{current.title}</h2>
+   <div key={current.id}>{current.content}</div>
+   <nav className="review-page-controls" aria-label="Application review pages">
+    <button type="button" className="button outline" disabled={index===0} onClick={()=>go(pages[index-1].id)}>Previous page</button>
+    <button type="button" className="button" disabled={index===pages.length-1} onClick={()=>go(pages[index+1].id)}>Next page</button>
+   </nav>
+  </section>
+ </>
 }
 function Configuration({initial,reload}:{initial:Config;reload:()=>void}){
  const [tab,setTab]=useState('Departments')
