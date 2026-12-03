@@ -1,0 +1,43 @@
+name: Portal CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+  integration:
+    if: github.event_name == 'push' && vars.HOLD_RUN_INTEGRATION == 'true'
+    runs-on: ubuntu-latest
+    environment: synthetic-test
+    env:
+      VITE_SUPABASE_URL: ${{ vars.HOLD_TEST_PROJECT_URL }}
+      HOLD_TEST_PROJECT_URL: ${{ vars.HOLD_TEST_PROJECT_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ secrets.HOLD_TEST_ANON_KEY }}
+      HOLD_TEST_ADMIN_EMAIL: ${{ secrets.HOLD_TEST_ADMIN_EMAIL }}
+      HOLD_TEST_ADMIN_PASSWORD: ${{ secrets.HOLD_TEST_ADMIN_PASSWORD }}
+      HOLD_TEST_LEAD_EMAIL: ${{ secrets.HOLD_TEST_LEAD_EMAIL }}
+      HOLD_TEST_LEAD_PASSWORD: ${{ secrets.HOLD_TEST_LEAD_PASSWORD }}
+      HOLD_TEST_UNRELATED_ID: ${{ vars.HOLD_TEST_UNRELATED_ID }}
+      VITE_TURNSTILE_SITE_KEY: ${{ vars.HOLD_TEST_TURNSTILE_SITE_KEY }}
+      HOLD_TEST_SUBMISSIONS: ${{ vars.HOLD_TEST_SUBMISSIONS }}
+      HOLD_TEST_REFERENCE: ${{ vars.HOLD_TEST_REFERENCE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e -- database.spec.ts submission.spec.ts

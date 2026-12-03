@@ -1,0 +1,3 @@
+# Optional notifications
+
+The portal operates without email delivery. A future notification integration should add a private transactional outbox with an event ID, volunteer ID and event type. Insert the submission-confirmation and admin-new-application events in the registration transaction. Insert department-assignment events when an assignment first enters Assigned. A separate scheduled worker can resolve authorized recipients, retry transient failures and deduplicate by event ID. Keep provider credentials in Edge Function secrets and send only the minimum necessary information. Define retention and an opt-in decision before enabling the worker.

@@ -1,0 +1,144 @@
+import { useCallback,useEffect,useState,type FormEvent,type ReactNode } from 'react'
+import { Link,Navigate,Route,Routes,useNavigate,useParams } from 'react-router-dom'
+import { rpc,supabase } from '../../services/backend'
+import { assignments,boardRoles,csvCell,hours,modes,questionTypes,skills,statuses,type Department,type Question,type Settings } from '../../../supabase/functions/_shared/model'
+type Profile={user_id:string;role:'super_admin'|'department_lead';department_id:number|null}
+type Placement={id:number;department_id:number;name:string;preference:string;assignment:string}
+type Row={id:string;reference:string;first_name:string;last_name:string;email:string;phone:string;status:string;created_at:string;leadership:boolean;hours:string;mode:string;board_role?:string;departments:Placement[]}
+type Results={rows:Row[];total:number}
+type Config={departments:Department[];questions:(Question&{active:boolean})[];settings:Settings;admins:Profile[]}
+type ChartPoint={chart:string;label:string;count:number}
+type Details={volunteer:Record<string,unknown>;departments:Placement[];answers:{question_id:number;question_label:string;question_version:number;answer_value:{value:unknown;other?:string}}[];availability:Record<string,unknown>;skills:Record<string,unknown>;agreements:Record<string,unknown>|null;notes:{id:number;author_id:string;body:string;created_at:string}[]}
+const api=<T,>(op:string,args:Record<string,unknown>={})=>rpc<T>('admin_api',{op,args})
+const failure='The request could not be completed. Check your access and try again.'
+const format=(x:unknown):string=>x==null?'':Array.isArray(x)?x.map(format).join(', '):typeof x==='boolean'?x?'Yes':'No':typeof x==='object'?JSON.stringify(x):String(x)
+const date=(x:string)=>new Date(x).toLocaleDateString()
+const opt=(items:string[])=>items.map(x=><option key={x}>{x}</option>)
+const label=(x:string)=>x.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase())
+function Field({name,children}:{name:string;children:ReactNode}){return <label className="field">{name}{children}</label>}
+function Login({onLogin}:{onLogin:(p:Profile)=>void}){
+ const navigate=useNavigate(),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+ async function login(e:FormEvent<HTMLFormElement>){
+  e.preventDefault();setBusy(true);setError('')
+  const fields=new FormData(e.currentTarget)
+  try{
+   if(!supabase)throw new Error()
+   const result=await supabase.auth.signInWithPassword({email:String(fields.get('email')),password:String(fields.get('password'))})
+   if(result.error)throw result.error
+   onLogin(await api<Profile>('profile'));navigate('/admin',{replace:true})
+  }catch{await supabase?.auth.signOut({scope:'local'});setError('Sign-in failed. Check your credentials or contact a super administrator.')}
+  finally{setBusy(false)}
+ }
+ return <section className="section wrap form-wrap"><h1>Admin Login</h1><form className="card form-panel" onSubmit={login}><Field name="Email address"><input type="email" name="email" required autoComplete="username"/></Field><Field name="Password"><input type="password" name="password" required autoComplete="current-password"/></Field>{error&&<p className="error" role="alert">{error}</p>}<button className="button" disabled={busy}>{busy?'Signing in…':'Sign in'}</button></form></section>
+}
+const baseFilters={search:'',department:'',status:'',from:'',to:'',leadership:'',skill:'',hours:'',mode:'',archive:'',board_role:''}
+function Dashboard({superAdmin,departments}:{superAdmin:boolean;departments:Department[]}){
+ const [filters,setFilters]=useState(baseFilters),[applied,setApplied]=useState(baseFilters),[sort,setSort]=useState('newest'),[page,setPage]=useState(0)
+ const [results,setResults]=useState<Results>(),[metrics,setMetrics]=useState<{summary:Record<string,number>;charts:ChartPoint[]}>(),[error,setError]=useState(''),[chart,setChart]=useState('Primary department'),[exporting,setExporting]=useState(false)
+ useEffect(()=>{let current=true;setResults(undefined);setError('');api<Results>('list',{...applied,sort,offset:page*20}).then(x=>{if(current)setResults(x)}).catch(()=>{if(current)setError(failure)});return()=>{current=false}},[applied,sort,page])
+ useEffect(()=>{let current=true;api<typeof metrics>('metrics').then(x=>{if(current)setMetrics(x)}).catch(()=>{if(current)setError(failure)});return()=>{current=false}},[])
+ const points=metrics?.charts.filter(p=>p.chart===chart)??[]
+ async function download(){
+  setExporting(true);setError('')
+  try{
+   const {rows,total}=await api<Results>('export',{...applied,sort})
+   if(total>1000){setError('Narrow your filters to export 1,000 or fewer applications per file.');return}
+   const lines=[['Application ID','Name','Email','Phone','Primary department','Other departments','Hours per month','Volunteering preference','Leadership','Registration date','Status',...(superAdmin?['Board officer role']:[])],...rows.map(rowValues)]
+   const file=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(row=>row.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}))
+   const link=document.createElement('a');link.href=file;link.download='hold-volunteer-applications.csv';link.click();setTimeout(()=>URL.revokeObjectURL(file),1000)
+  }catch{setError(failure)}finally{setExporting(false)}
+ }
+ function rowValues(r:Row){return [r.reference,r.first_name+' '+r.last_name,r.email,r.phone,r.departments.find(d=>d.preference==='Primary')?.name??'',r.departments.filter(d=>d.preference!=='Primary').map(d=>d.name).join(', '),r.hours,r.mode,format(r.leadership),date(r.created_at),r.status,...(superAdmin?[r.board_role??'']:[])]}
+ const names:Record<keyof typeof filters,string>={search:'Search applications',department:'Department',status:'Application status',from:'From date',to:'Through date',leadership:'Leadership interest',skill:'Skill',hours:'Hours per month',mode:'Volunteering preference',archive:'Record view',board_role:'Board Officers'}
+ const controls:Partial<Record<keyof typeof filters,ReactNode>>={department:departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>),status:opt(statuses),leadership:<><option value="true">Yes</option><option value="false">No</option></>,skill:opt(skills),hours:opt(hours),mode:opt(modes),archive:<option value="archived">Archived</option>,board_role:<><option value="any">Any board officer application</option>{opt([...boardRoles])}</>}
+ return <><h1>Volunteer dashboard</h1>{metrics&&<><div className="metrics">{Object.entries(metrics.summary).map(([name,count])=><div className="card" key={name}><strong>{count}</strong>{name}</div>)}</div><section className="card"><Field name="Dashboard chart"><select value={chart} onChange={e=>setChart(e.target.value)}>{opt(['Primary department','All selected departments','Registration trends','Application status','Monthly availability','Skills'])}</select></Field>{points.length?points.map(({label,count})=><div className="chart-row" key={label}><span>{label}</span><meter aria-label={label} min={0} max={Math.max(...points.map(p=>p.count),1)} value={count}/><strong>{count}</strong></div>):<p>No data yet.</p>}</section></>}
+ <h2>Applications</h2><form className="card" onSubmit={e=>{e.preventDefault();setPage(0);setApplied({...filters})}}><div className="fields">{(Object.keys(filters) as (keyof typeof filters)[]).filter(k=>!['archive','board_role'].includes(k)||superAdmin).map(k=><Field key={k} name={names[k]}>{controls[k]?<select value={filters[k]} onChange={e=>setFilters({...filters,[k]:e.target.value})}><option value="">{k==='archive'?'Current':'Any'}</option>{controls[k]}</select>:<input value={filters[k]} type={k==='from'||k==='to'?'date':'search'} onChange={e=>setFilters({...filters,[k]:e.target.value})}/>}</Field>)}</div><button className="button">Apply filters</button></form>
+ <div className="buttons"><Field name="Sort by"><select value={sort} onChange={e=>{setPage(0);setSort(e.target.value)}}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Last name</option><option value="status">Status</option></select></Field><button className="button outline" onClick={download} disabled={exporting}>{exporting?'Exporting…':'Export CSV'}</button></div>
+ {error&&<p role="alert" className="error">{error}</p>}
+ <div className="table-wrap"><table><thead><tr>{['Application ID','Name','Email','Phone','Primary department','Other departments','Hours','Preference','Leadership','Registered','Status',...(superAdmin?['Board officer role']:[]),'Actions'].map(x=><th key={x} scope="col">{x}</th>)}</tr></thead><tbody>{results?.rows.map(r=><tr key={r.id}>{rowValues(r).map((v,i)=><td key={i}>{v||'—'}</td>)}<td><Link className="text-link" to={'/admin/volunteers/'+r.id}>View <span className="sr-only">{r.reference}</span></Link></td></tr>)}</tbody></table></div>
+ <div className="step-actions"><button className="button outline" disabled={!page} onClick={()=>setPage(page-1)}>Previous page</button><span role="status">{results?results.total+' applications':error?'':'Loading applications…'} · Page {page+1}</span><button className="button outline" disabled={!results||(page+1)*20>=results.total} onClick={()=>setPage(page+1)}>Next page</button></div></>
+}
+function Data({data}:{data:Record<string,unknown>}){return <dl className="review">{Object.entries(data).map(([name,value])=><div key={name}><dt>{label(name)}</dt><dd>{format(value)||'—'}</dd></div>)}</dl>}
+function ActionForm({children,op,extra,done,caption='Save'}:{children:ReactNode;op:string;extra?:Record<string,unknown>;done:()=>void;caption?:string}){
+ const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failed,setFailed]=useState(false)
+ async function save(e:FormEvent<HTMLFormElement>){
+  e.preventDefault();setBusy(true);setMessage('')
+  const args:Record<string,unknown>={...Object.fromEntries(new FormData(e.currentTarget)),...extra}
+  for(const name of ['active','required','privacy_approved'])if(e.currentTarget.elements.namedItem(name))args[name]=args[name]==='on'
+  for(const name of ['activities','options'])if(typeof args[name]==='string')args[name]=String(args[name]).split('\n').map(x=>x.trim()).filter(Boolean)
+  if(op==='settings'&&args.privacy_approved){
+   const email=String(args.contact_email??'').trim()
+   const notice=String(args.privacy_notice??'').trim()
+   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!notice){
+    setFailed(true);setBusy(false)
+    setMessage(!notice?'Enter a privacy notice before approving registration.':'Enter a valid contact email before approving registration.')
+    return
+   }
+  }
+  if(typeof args.social==='string'){
+   try{
+    const value:unknown=JSON.parse(args.social.trim()||'{}')
+    if(!value||Array.isArray(value)||typeof value!=='object'||Object.values(value).some(x=>typeof x!=='string'||!/^https:\/\//i.test(x)))throw new Error()
+    args.social=value
+   }catch{
+    setFailed(true);setBusy(false)
+    setMessage('Enter social links as a JSON object with HTTPS URLs, or leave the field blank.')
+    return
+   }
+  }
+  try{await api(op,args);setFailed(false);setMessage('Saved.');done()}
+  catch(error){
+   setFailed(true)
+   const code=error instanceof Error&&typeof error.cause==='string'&&/^[A-Z0-9]{5,8}$/.test(error.cause)?error.cause:undefined
+   setMessage(op==='delete'?'Deletion requires an archived record past its retention period.':code?failure+' Error code '+code+'.':failure)
+  }
+  finally{setBusy(false)}
+ }
+ return <form className="subcard" onSubmit={save}>{children}<button className="button" disabled={busy}>{busy?'Saving…':caption}</button>{message&&<p role={failed?'alert':'status'} className={failed?'error':undefined}>{message}</p>}</form>
+}
+function Detail({superAdmin,departments}:{superAdmin:boolean;departments:Department[]}){
+ const {id}=useParams()
+ return <DetailContent key={id} id={id} superAdmin={superAdmin} departments={departments}/>
+}
+function DetailContent({id,superAdmin,departments}:{id?:string;superAdmin:boolean;departments:Department[]}){
+ const navigate=useNavigate(),[data,setData]=useState<Details>(),[error,setError]=useState('')
+ const [photo,setPhoto]=useState<string|null>(),[photoState,setPhotoState]=useState('')
+ async function loadPhoto(){
+  setPhotoState('Loading photo…')
+  try{setPhoto(await rpc<string|null>('admin_volunteer_photo',{target:id}));setPhotoState('')}catch{setPhotoState('The photo could not be loaded.')}
+ }
+ const load=useCallback(()=>{api<Details>('detail',{id}).then(setData).catch(()=>setError(failure))},[id])
+ useEffect(load,[load])
+ if(!data||error)return <p role={error?'alert':'status'}>{error||'Loading application…'}</p>
+ const v=data.volunteer
+ return <><Link className="text-link" to="/admin">Back to applications</Link><h1>{format(v.first_name)} {format(v.last_name)}</h1><p>{format(v.reference)}</p><div className="subcard"><h3>Volunteer photo</h3>{photo===undefined&&<button className="text-link" type="button" disabled={photoState==='Loading photo…'} onClick={()=>void loadPhoto()}>View volunteer photo</button>}{photoState&&<p role="status">{photoState}</p>}{photo===null&&<p>No photo was uploaded.</p>}{photo&&<img className="volunteer-photo" src={'data:image/jpeg;base64,'+photo} alt="Volunteer photo"/>}</div><div className="department-grid"><article className="card"><h2>Application</h2><Data data={Object.fromEntries(Object.entries(v).filter(([k])=>k!=='id'))}/></article><article className="card"><h2>Availability</h2><Data data={data.availability}/><h2>Skills</h2><Data data={data.skills}/></article><article className="card"><h2>Department answers</h2>{data.answers.map(a=><div className="subcard" key={a.question_id}><strong>{a.question_label}</strong><p>{format(a.answer_value.value)} {a.answer_value.other}</p><small>Question version {a.question_version}</small></div>)}{data.agreements&&<><h2>Agreements</h2><Data data={data.agreements}/></>}</article></div>
+ {superAdmin&&<ActionForm op="status" extra={{id}} done={load} caption="Update status"><Field name="Application status"><select name="value" defaultValue={format(v.status)}>{opt(statuses)}</select></Field></ActionForm>}
+ <h2>Department assignments</h2>{data.departments.map(d=><ActionForm key={d.department_id} op="assignment" extra={{id,department:d.department_id}} done={load} caption="Update assignment"><Field name={d.name+' · '+d.preference}><select name="value" defaultValue={d.assignment}>{opt(assignments)}</select></Field></ActionForm>)}
+ {superAdmin&&<ActionForm op="assignment" extra={{id,value:'Assigned'}} done={load} caption="Assign department"><Field name="Department to assign"><select required name="department"><option value="">Select department</option>{departments.filter(d=>d.active&&!data.departments.some(p=>p.department_id===d.id)).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></Field></ActionForm>}
+ <h2>Internal notes</h2>{data.notes.map(note=><article className="subcard" key={note.id}><p>{note.body}</p><small>{date(note.created_at)} · {note.author_id}</small></article>)}
+ <ActionForm op="note" extra={{id}} done={load} caption="Add note"><Field name="Private note"><textarea name="body" maxLength={3000} required/></Field></ActionForm>
+ {superAdmin&&<ActionForm op={v.archived_at?'restore':'archive'} extra={{id}} done={load} caption={v.archived_at?'Restore application':'Archive application'}><p>{v.archived_at?'Return this record to the current applications list.':'Remove this record from current applications.'}</p></ActionForm>}
+ {superAdmin&&Boolean(v.archived_at)&&<ActionForm op="delete" extra={{id}} done={()=>navigate('/admin')} caption="Permanently delete application"><label className="check"><input type="checkbox" required/>I confirm permanent deletion after the retention period.</label></ActionForm>}</>
+}
+function Configuration({initial,reload}:{initial:Config;reload:()=>void}){
+ const [tab,setTab]=useState('Departments')
+ const s=initial.settings
+ const department=(d?:Department)=><ActionForm op="department" extra={{id:d?.id}} done={reload}><div className="fields"><Field name="Department name"><input name="name" defaultValue={d?.name} required/></Field><Field name="Department lead"><input name="lead" defaultValue={d?.lead} required/></Field><Field name="Description"><textarea name="description" defaultValue={d?.description} required/></Field><Field name="Activities, one per line"><textarea name="activities" defaultValue={d?.activities.join('\n')} required/></Field><Field name="Display order"><input name="display_order" type="number" defaultValue={d?.display_order??initial.departments.length+1} required/></Field><label className="check"><input name="active" type="checkbox" defaultChecked={d?.active??true}/>Active</label></div></ActionForm>
+ const question=(dept:number,q?:Config['questions'][number])=><ActionForm op="question" extra={{id:q?.id,department_id:dept}} done={reload}><div className="fields"><Field name="Question"><input name="label" defaultValue={q?.label} required/></Field><Field name="Answer type"><select name="type" defaultValue={q?.type??'short'}>{opt(questionTypes)}</select></Field><Field name="Options, one per line"><textarea name="options" defaultValue={q?.options.join('\n')}/></Field><Field name="Question order"><input name="position" type="number" defaultValue={q?.position??initial.questions.filter(x=>x.department_id===dept).length+1} required/></Field><label className="check"><input name="required" type="checkbox" defaultChecked={q?.required}/>Required</label><label className="check"><input name="active" type="checkbox" defaultChecked={q?.active??true}/>Active</label></div></ActionForm>
+ return <><h1>Portal settings</h1><Field name="Settings area"><select value={tab} onChange={e=>setTab(e.target.value)}>{opt(['Departments','Website and privacy','Administrator permissions'])}</select></Field>
+ {tab==='Departments'&&<><details className="card"><summary>Add a department</summary>{department()}</details>{initial.departments.map(d=><details className="card" key={d.id}><summary>{d.name}</summary>{department(d)}<h3>Registration questions</h3><details className="subcard"><summary>Add a question</summary>{question(d.id)}</details>{initial.questions.filter(q=>q.department_id===d.id).map(q=><details className="subcard" key={q.id}><summary>{q.label} · v{q.version}</summary>{question(d.id,q)}</details>)}</details>)}</>}
+ {tab==='Website and privacy'&&<ActionForm op="settings" done={reload}><Field name="Contact email"><input name="contact_email" type="email" defaultValue={s.contact_email}/></Field><Field name="Contact phone"><input name="contact_phone" defaultValue={s.contact_phone}/></Field><Field name="Address"><textarea name="address" defaultValue={s.address}/></Field><Field name="Social links as a JSON object"><textarea name="social" defaultValue={JSON.stringify(s.social,null,2)}/></Field><Field name="About HOLD Foundation"><textarea name="about" defaultValue={s.about}/></Field><Field name="Official registration number"><input name="registration_number" defaultValue={s.registration_number}/></Field><Field name="Achievements"><textarea name="achievements" defaultValue={s.achievements}/></Field><Field name="Impact statistics"><textarea name="impact" defaultValue={s.impact}/></Field><Field name="Privacy notice"><textarea name="privacy_notice" defaultValue={s.privacy_notice} required/></Field><Field name="Archive retention days"><input name="retention_days" type="number" min="1" max="3650" defaultValue={s.retention_days} required/></Field><label className="check"><input name="privacy_approved" type="checkbox" defaultChecked={s.privacy_approved}/>I approve this privacy notice for public registration</label></ActionForm>}
+ {tab==='Administrator permissions'&&<><ul>{initial.admins.map(p=><li key={p.user_id}>{p.user_id} · {p.role} {initial.departments.find(d=>d.id===p.department_id)?.name}</li>)}</ul><ActionForm op="permissions" done={reload}><Field name="Existing Supabase Auth user ID"><input name="user_id" required/></Field><Field name="Permission"><select name="role">{opt(['department_lead','super_admin','remove'])}</select></Field><Field name="Assigned department for department leads"><select name="department_id"><option value="">None</option>{initial.departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></Field></ActionForm></>}</>
+}
+function Audit(){const [logs,setLogs]=useState<Record<string,unknown>[]>(),[error,setError]=useState(false)
+ useEffect(()=>{api<Record<string,unknown>[]>('audit').then(setLogs).catch(()=>setError(true))},[])
+ return <><h1>Audit log</h1>{error?<p role="alert">{failure}</p>:logs?.length?logs.map(l=><article className="card" key={format(l.id)}><Data data={l}/></article>):<p>{logs?'No audit events yet.':'Loading audit events…'}</p>}</>}
+export default function Admin(){
+ const [profile,setProfile]=useState<Profile>(),[config,setConfig]=useState<Config>(),[departments,setDepartments]=useState<Department[]>([]),[configError,setConfigError]=useState(false)
+ const elevated=profile?.role==='super_admin'
+ const reload=useCallback(()=>{setConfigError(false);if(elevated)api<Config>('configuration').then(x=>{setConfig(x);setDepartments(x.departments)}).catch(()=>setConfigError(true));else if(profile)rpc<{departments:Department[]}>('public_catalog').then(x=>setDepartments(x.departments.filter(d=>d.id===profile.department_id))).catch(()=>setConfigError(true))},[profile,elevated])
+ useEffect(reload,[reload])
+ async function logout(){setProfile(undefined);setConfig(undefined);setDepartments([]);await supabase?.auth.signOut({scope:'local'})}
+ if(!profile)return <Routes><Route path="login" element={<Login onLogin={setProfile}/>}/><Route path="*" element={<Navigate replace to="/admin/login"/>}/></Routes>
+ return <section className="section wrap"><nav className="admin-nav" aria-label="Administrator navigation"><Link className="text-link" to="/admin">Dashboard</Link>{elevated&&<><Link className="text-link" to="/admin/settings">Portal settings</Link><Link className="text-link" to="/admin/audit">Audit log</Link></>}<button className="text-link" onClick={logout}>Sign out</button></nav>{configError&&<p role="alert">{failure}</p>}<Routes><Route index element={<Dashboard superAdmin={elevated} departments={departments}/>}/><Route path="volunteers/:id" element={<Detail superAdmin={elevated} departments={departments}/>}/>{elevated&&<><Route path="settings" element={config?<Configuration initial={config} reload={reload}/>:<p>Loading portal settings…</p>}/><Route path="audit" element={<Audit/>}/></>}<Route path="*" element={<Navigate replace to="/admin"/>}/></Routes></section>
+}

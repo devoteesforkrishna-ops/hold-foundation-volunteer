@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env*
+!.env.example
+playwright-report/
+test-results/
+supabase/.temp/
+~$*
+/HOLD_Foundation_Organizational_Chart.pdf
