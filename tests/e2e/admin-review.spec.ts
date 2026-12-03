@@ -1,4 +1,5 @@
 import { expect,test } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 
 for(const role of ['super_admin','application_admin'] as const)test(role+' can review one department at a time',async({page})=>{
  test.skip(!process.env.VITE_SUPABASE_URL,'Run with the frontend Supabase URL to exercise the intercepted admin UI.')
@@ -16,9 +17,10 @@ for(const role of ['super_admin','application_admin'] as const)test(role+' can r
   const row={id,reference:'HOLD-FIXTURE',first_name:'Synthetic',last_name:'Volunteer',status:'New',departments,created_at:'2026-12-01'}
   const responses:Record<string,unknown>={
    profile:{user_id:id,role,department_id:null},
-   configuration:{departments:[]},
+   configuration:{departments:[...departments,{id:3,name:'Finance'},{id:4,name:'Community Relations'}]},
    metrics:{summary:{'Total registrations':1},charts:[]},
    list:{total:1,rows:[row]},
+   export:{total:1,rows:[{...row,departments:[...departments,{id:4,name:'Community Relations',preference:'Assigned only'}]}]},
    detail:{volunteer:row,departments,availability:{hours:'1–3'},skills:{selected:[]},agreements:null,notes:[],
     answers:[
      {department_id:1,question_id:1,question_label:'Outreach experience?',question_version:1,answer_value:{value:'Food drive'}},
@@ -34,6 +36,18 @@ for(const role of ['super_admin','application_admin'] as const)test(role+' can r
  if(role==='application_admin'){
   await expect(page.getByRole('link',{name:'Portal settings'})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'Export CSV'})).toHaveCount(0)
+ }
+ if(role==='super_admin'){
+  const download=page.waitForEvent('download')
+  await page.getByRole('button',{name:'Export CSV'}).click()
+  const path=await (await download).path()
+  const [header,row]= (await readFile(path,'utf8')).split('\r\n')
+  const columns=header.replace(/^\uFEFF/,'').split(',')
+  const values=row.split(',')
+  expect(values[columns.indexOf('"Community Outreach"')]).toBe('"Community Outreach"')
+  expect(values[columns.indexOf('"Education"')]).toBe('"Education"')
+  expect(values[columns.indexOf('"Finance"')]).toBe('""')
+  expect(values[columns.indexOf('"Community Relations"')]).toBe('""')
  }
  await page.getByRole('link',{name:/Open application/}).click()
  await expect(page.getByRole('heading',{name:'Application details'})).toBeVisible()

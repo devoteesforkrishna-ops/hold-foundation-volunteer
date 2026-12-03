@@ -43,7 +43,19 @@ function Dashboard({superAdmin,canReview,canExport,departments}:{superAdmin:bool
   try{
    const {rows,total}=await api<Results>('export',{...applied,sort})
    if(total>1000){setError('Narrow your filters to export 1,000 or fewer applications per file.');return}
-   const lines=[['Application ID','Name','Email','Phone','Primary department','Other departments','Hours per month','Volunteering preference','Leadership','Registration date','Status',...(canReview?['Board officer role']:[])],...rows.map(rowValues)]
+   const columns=new Map(departments.map(department=>[department.id,department.name]))
+   for(const row of rows)for(const department of row.departments){
+    if(!columns.has(department.id))columns.set(department.id,department.name)
+   }
+   const lines=[
+    ['Application ID','Name','Email','Phone','Primary department',...columns.values(),'Hours per month','Volunteering preference','Leadership','Registration date','Status',...(canReview?['Board officer role']:[])],
+    ...rows.map(row=>{
+     const values=rowValues(row)
+     const selected=new Set(row.departments.filter(department=>department.preference!=='Assigned only').map(department=>department.id))
+     const selections=Array.from(columns,([id,name])=>selected.has(id)?name:'')
+     return [...values.slice(0,5),...selections,...values.slice(6)]
+    }),
+   ]
    const file=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(row=>row.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}))
    const link=document.createElement('a');link.href=file;link.download='hold-volunteer-applications.csv';link.click();setTimeout(()=>URL.revokeObjectURL(file),1000)
   }catch{setError(failure)}finally{setExporting(false)}
@@ -53,7 +65,7 @@ function Dashboard({superAdmin,canReview,canExport,departments}:{superAdmin:bool
  const controls:Partial<Record<keyof typeof filters,ReactNode>>={department:departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>),status:opt(statuses),leadership:<><option value="true">Yes</option><option value="false">No</option></>,skill:opt(skills),hours:opt(hours),mode:opt(modes),archive:<option value="archived">Archived</option>,board_role:<><option value="any">Any board officer application</option>{opt([...boardRoles])}</>}
  return <><h1>Volunteer dashboard</h1>{metrics&&<><div className="metrics">{Object.entries(metrics.summary).map(([name,count])=><div className="card" key={name}><strong>{count}</strong>{name}</div>)}</div></>}
  <h2>Applications</h2><details className="card application-filters"><summary>Search and filter applications</summary><form onSubmit={e=>{e.preventDefault();setPage(0);setApplied({...filters})}}><div className="fields">{(Object.keys(filters) as (keyof typeof filters)[]).filter(k=>k==='archive'?superAdmin:k==='board_role'?canReview:true).map(k=><Field key={k} name={names[k]}>{controls[k]?<select value={filters[k]} onChange={e=>setFilters({...filters,[k]:e.target.value})}><option value="">{k==='archive'?'Current':'Any'}</option>{controls[k]}</select>:<input value={filters[k]} type={k==='from'||k==='to'?'date':'search'} onChange={e=>setFilters({...filters,[k]:e.target.value})}/>}</Field>)}</div><button className="button">Apply filters</button></form></details>
- <div className="buttons"><Field name="Sort by"><select value={sort} onChange={e=>{setPage(0);setSort(e.target.value)}}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Last name</option><option value="status">Status</option></select></Field>{canExport&&<button className="button outline" onClick={download} disabled={exporting}>{exporting?'Exporting…':'Export CSV'}</button>}</div>
+ <div className="buttons"><Field name="Sort by"><select value={sort} onChange={e=>{setPage(0);setSort(e.target.value)}}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Last name</option><option value="status">Status</option></select></Field>{canExport&&<button className="button outline" onClick={download} disabled={exporting||(superAdmin&&!departments.length)}>{exporting?'Exporting…':'Export CSV'}</button>}</div>
  {error&&<p role="alert" className="error">{error}</p>}
  <div className="table-wrap"><table><thead><tr>{['Application','Status','Actions','Primary department','Other departments','Registered','Email','Phone','Hours','Preference','Leadership',...(canReview?['Board officer role']:[])].map(x=><th key={x} scope="col">{x}</th>)}</tr></thead><tbody>
  {results?.rows.map(r=>{
