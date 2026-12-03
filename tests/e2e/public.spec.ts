@@ -2,7 +2,7 @@ import { expect,test } from '@playwright/test'
 import { RegistrationPage } from './registration.page'
 test('volunteer slideshow advances every five seconds, loops, and can pause',async({page})=>{
  await page.clock.install()
- await page.goto('/opportunities')
+ await page.goto('/')
  const gallery=page.getByRole('region',{name:'Volunteer events slideshow'})
  await expect(gallery.getByText('1 / 5')).toBeVisible()
  await page.clock.runFor(4800)
@@ -22,7 +22,7 @@ test('volunteer slideshow advances every five seconds, loops, and can pause',asy
 test('slideshow starts paused with reduced motion and responds to a horizontal swipe',async({page})=>{
  await page.emulateMedia({reducedMotion:'reduce'})
  await page.clock.install()
- await page.goto('/opportunities')
+ await page.goto('/')
  const gallery=page.getByRole('region',{name:'Volunteer events slideshow'})
  await expect(gallery.getByRole('button',{name:'Play slideshow'})).toBeVisible()
  await page.clock.runFor(6000)
@@ -49,6 +49,7 @@ test('homepage fits on desktop and links to the full department directory',async
  await page.keyboard.press('Tab')
  await expect(page.getByRole('link',{name:'Skip to content'})).toBeFocused()
  await page.getByRole('link',{name:'Explore Seva Opportunities'}).click()
+ await expect(page.getByRole('region',{name:'Volunteer events slideshow'})).toHaveCount(0)
  await expect(page.getByRole('link',{name:'Join This Team'})).toHaveCount(10)
 })
 test('registration validates required fields, email, and restores entries',async({page})=>{
