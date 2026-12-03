@@ -73,3 +73,6 @@ button.dashboard-bar-row:hover,button.dashboard-bar-row[aria-pressed=true]{backg
 .chart-applicants .buttons{margin-top:.6rem}
 @media(max-width:760px){.department-chart-layout{grid-template-columns:minmax(0,1fr)}}
 .dashboard-chart-swatch{display:inline-block;width:.58rem;height:.58rem;border-radius:50%;margin-right:.45rem}.chart-applicants{scroll-margin-top:1rem}
+.metric-link{text-align:left;color:var(--teal);font-weight:700;border-color:#a5c9c4}
+.metric-link:hover,.metric-link[aria-pressed=true]{background:var(--mint)}
+.application-departments{display:block;white-space:normal;max-width:34ch;font-weight:500;color:#40566a;margin-top:.2rem}

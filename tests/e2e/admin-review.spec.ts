@@ -9,7 +9,7 @@ for(const role of ['super_admin','application_admin'] as const)test(role+' can r
   headers,json:{access_token:'fixture-token',refresh_token:'fixture-refresh',token_type:'bearer',expires_in:3600,user:{id,email:'admin@example.test'}},
  }))
  await page.route('**/rest/v1/rpc/admin_api',async route=>{
-  const {op}=route.request().postDataJSON()??{}
+  const {op,args}=route.request().postDataJSON()??{}
   const departments=[
    {id:1,department_id:1,name:'Community Outreach',preference:'Primary',assignment:'Interested'},
    {id:2,department_id:2,name:'Education',preference:'Secondary',assignment:'Interested'},
@@ -18,11 +18,11 @@ for(const role of ['super_admin','application_admin'] as const)test(role+' can r
   const responses:Record<string,unknown>={
    profile:{user_id:id,role,department_id:null},
    configuration:{departments:[...departments,{id:3,name:'Finance'},{id:4,name:'Community Relations'}]},
-   metrics:{summary:{'Total registrations':1},charts:[
+   metrics:{summary:{'Total registrations':1,'Approved volunteers':1},charts:[
     {chart:'All selected departments',label:'Community Outreach',count:1,department_id:1},
     {chart:'All selected departments',label:'Education',count:1,department_id:2},
    ]},
-   list:{total:1,rows:[row]},
+   list:{total:1,rows:[args?.status==='Approved'?{...row,first_name:'Approved',status:'Approved'}:row]},
    export:{total:1,rows:[{...row,departments:[...departments,{id:4,name:'Community Relations',preference:'Assigned only'}]}]},
    detail:{volunteer:row,departments,availability:{hours:'1–3'},skills:{selected:[]},agreements:null,notes:[],
     answers:[
@@ -36,6 +36,12 @@ for(const role of ['super_admin','application_admin'] as const)test(role+' can r
  await page.getByLabel('Email address').fill('admin@example.test')
  await page.getByLabel('Password').fill('synthetic-password')
  await page.getByRole('button',{name:'Sign in'}).click()
+ await page.getByRole('button',{name:/Approved volunteers/}).click()
+ await expect(page.getByRole('heading',{name:'Approved applications'})).toBeFocused()
+ const approved=page.getByRole('row').filter({hasText:'Approved Volunteer'})
+ await expect(approved.getByRole('link',{name:'Approved Volunteer'})).toBeVisible()
+ await expect(approved.getByText('Community Outreach · Education',{exact:true})).toBeVisible()
+ await page.getByRole('button',{name:'Show all applications'}).click()
  if(role==='application_admin'){
   await expect(page.getByRole('link',{name:'Portal settings'})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'Export CSV'})).toHaveCount(0)
