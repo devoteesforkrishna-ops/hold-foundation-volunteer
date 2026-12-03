@@ -149,3 +149,22 @@ it('stores private photo data with the application and enforces department scope
  await expect(rpc('admin_volunteer_photo','$1::uuid',[target])).rejects.toThrow()
  await expect(db.query('select jpeg from public.volunteer_photos')).rejects.toThrow()
 })
+it('lets an application admin review, approve and assign without granting super-admin access',async()=>{
+ await assume('authenticated',primary)
+ await admin('permissions',{user_id:visitor,role:'application_admin'})
+ await assume('authenticated',visitor)
+ const list=await admin<{total:number}>('list')
+ expect(list.total).toBeGreaterThan(0)
+ expect(await admin('detail',{id:volunteerId})).toHaveProperty('volunteer')
+ await admin('status',{id:volunteerId,value:'Under Review'})
+ await admin('status',{id:volunteerId,value:'Approved'})
+ await admin('assignment',{id:volunteerId,department:3,value:'Assigned'})
+ const details=await admin<{volunteer:{status:string};departments:{department_id:number;assignment:string}[]}>('detail',{id:volunteerId})
+ expect(details.volunteer.status).toBe('Approved')
+ expect(details.departments).toContainEqual(expect.objectContaining({department_id:3,assignment:'Assigned'}))
+ await expect(admin('status',{id:volunteerId,value:'Withdrawn'})).rejects.toThrow()
+ for(const op of ['configuration','permissions','export','audit','archive','restore','delete']){
+  await expect(admin(op,{id:volunteerId})).rejects.toThrow()
+ }
+ expect((await admin<{total:number}>('list',{archive:'archived'})).total).toBe(0)
+})

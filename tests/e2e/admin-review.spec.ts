@@ -1,6 +1,6 @@
 import { expect,test } from '@playwright/test'
 
-test('admin review shows answers for one department at a time',async({page})=>{
+for(const role of ['super_admin','application_admin'] as const)test(role+' can review one department at a time',async({page})=>{
  test.skip(!process.env.VITE_SUPABASE_URL,'Run with the frontend Supabase URL to exercise the intercepted admin UI.')
  const id='00000000-0000-4000-8000-000000000001'
  const headers={'access-control-allow-origin':'*','access-control-allow-headers':'*'}
@@ -15,7 +15,7 @@ test('admin review shows answers for one department at a time',async({page})=>{
   ]
   const row={id,reference:'HOLD-FIXTURE',first_name:'Synthetic',last_name:'Volunteer',status:'New',departments,created_at:'2026-12-01'}
   const responses:Record<string,unknown>={
-   profile:{user_id:id,role:'super_admin',department_id:null},
+   profile:{user_id:id,role,department_id:null},
    configuration:{departments:[]},
    metrics:{summary:{'Total registrations':1},charts:[]},
    list:{total:1,rows:[row]},
@@ -31,6 +31,10 @@ test('admin review shows answers for one department at a time',async({page})=>{
  await page.getByLabel('Email address').fill('admin@example.test')
  await page.getByLabel('Password').fill('synthetic-password')
  await page.getByRole('button',{name:'Sign in'}).click()
+ if(role==='application_admin'){
+  await expect(page.getByRole('link',{name:'Portal settings'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Export CSV'})).toHaveCount(0)
+ }
  await page.getByRole('link',{name:/Open application/}).click()
  await expect(page.getByRole('heading',{name:'Application details'})).toBeVisible()
  await expect(page.getByRole('button',{name:'Mark as under review'})).toBeVisible()
@@ -42,4 +46,9 @@ test('admin review shows answers for one department at a time',async({page})=>{
  await expect(page.getByRole('heading',{name:'Education answers',exact:true})).toBeFocused()
  await expect(page.getByText('Tutoring',{exact:true})).toBeVisible()
  await expect(page.getByText('Food drive',{exact:true})).toHaveCount(0)
+ if(role==='application_admin'){
+  await expect(page.getByLabel('Application status').locator('option')).toHaveText(['New','Under Review','Approved','Assigned'])
+  await page.getByLabel('Jump to review page').selectOption('assignments')
+  await expect(page.getByRole('button',{name:'Assign department',exact:true})).toBeVisible()
+ }
 })
